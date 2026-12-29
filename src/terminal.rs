@@ -169,8 +169,6 @@ fn obtem_dimensao_do_terminal_no_linux() -> Dimensao {
       stringify! (roda_comando_que_informa_dimensao_do_terminal_no_linux),
       stringify! (separa_bytes_referentes_a_cada_comprimento)
    ];
-   let nome_a = nomes_das_funcoes[0];
-   let nome_b = nomes_das_funcoes[0];
    // Melhores nomes prás funções utilizadas:
    let particionamento = separa_bytes_referentes_a_cada_comprimento;
    let conversao_em_str = converte_bytes_em_seus_respectivos_valores;
@@ -179,18 +177,27 @@ fn obtem_dimensao_do_terminal_no_linux() -> Dimensao {
    {
       Ok(array) => 
       {
-         match particionamento(array)
+         match particionamento(array.clone())
          {
             Some(tupla_in) => {
                let (altura, largura) = conversao_em_str(tupla_in);
 
                (altura, largura)
 
-            } None =>
-               { panic!("Erro ao chamar função '{}'.", nome_b); }
+            } None => { 
+               let slice = array.as_slice();
+               let errofmt = String::from_utf8_lossy(slice);
+               let funcao = nomes_das_funcoes[1];
+
+               eprintln!("{errofmt}\nErro na função '{}'", funcao); 
+               // Retorna um valor padrão em caso de erro.
+               (100, 100) 
+            }
          }
-      } Err(_) => 
-         { panic!("Erro ao chamar a função '{}'", nome_a); }
+      } Err(_) => { 
+         let funcao = nomes_das_funcoes[0];
+         panic!("Erro ao chamar a função '{}'", funcao); 
+         }
    }
 }
 
@@ -204,7 +211,7 @@ fn roda_comando_que_informa_dimensao_do_terminal_no_linux()
     match Command::new("tput").arg("lines").arg("cols").output() {
        Ok(saida) => Ok(saida.stdout),
        Err(erro) => 
-          { Err(erro) }
+          { eprintln!("{erro}"); Err(erro) }
    }
 }
 
