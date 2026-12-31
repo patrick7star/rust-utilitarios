@@ -1,6 +1,5 @@
 extern crate utilitarios;
 
-use std::io::{self};
 use std::thread::{sleep};
 use std::time::{Duration};
 use utilitarios::terminal::{terminal_dimensao};
