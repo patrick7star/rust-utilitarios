@@ -16,7 +16,7 @@
  que as geralmente utilizadas.
 */
 
-// biblioteca padrão do Rust.
+// Biblioteca padrão do Rust.
 use std::process::Command;
 use std::str::FromStr;
 use std::io::{self, Write, stdin, stdout};
@@ -24,6 +24,10 @@ use std::io::{self, Write, stdin, stdout};
 use std::os::windows::raw::HANDLE;
 #[cfg(target_os="windows")]
 use std::mem::{transmute, zeroed};
+use std::time::{Duration};
+use std::path::{Path, PathBuf};
+use std::fmt::{Display};
+use std::fs::{read_dir};
 
 /** Estrutura que "embrulha" um inteiro positivo de 16-bits, este 
  * significando a ***largura*** do terminal. */
@@ -39,7 +43,124 @@ type TermAltura       = Result<Altura, &'static str>;
 type Bytes            = Vec<u8>;
 // Apelidos tornados públicos:
 pub type Dimensao = (u16, u16);
+// Nomes em Português e Inglês.
+#[cfg(target_os="linux")]
+pub enum Urgencia { Low, Normal, Critical, Baixo, Critico}
 
+
+/**!  Não sei se devo colocar exatamente aqui, porém esta feature já está 
+ * martelando minha cabeça a um bom tempo. O negócio é adicionar a famosa
+ * aplicação de embrulhar o sistema de notificação do Linux na utilitários.
+ * Já que ela e bastante utilizada em outras aplicações, isso aqui traria
+ * imediatamente uma nova interface para a maioria delas.
+ *   O que me levou a isso é principalmente o sistema de notificações do GNOME
+ * que uso no momento, e é bastante mais bonito e ergonomico como interface
+ * do que aquele do MATE.
+ *   A base do seu escopo foi retirado do projeto 'limpa-downloads', que julgo
+ * ser o mais completo entre os espalhados entre as aplicações.
+ *
+ *   Nota: Por algum motivo não aceitas um argumento do parâmetro 'mensagem' 
+ *         como uma string de trilha de dashes(-).
+ */
+#[cfg(target_os="linux")]
+pub fn envia_notificacao<S: AsRef<str> + Display + ?Sized>
+ (titulo: &S, mensagem: &S, nome: &S, icone: &S, mini_icone: Option<&S>,
+  duracao: Duration, passageira: bool, relevancia: Option<Urgencia>) 
+  -> std::io::Result<()>
+{
+/* Função que realmente puxa uma notificação do sistema, respeitado
+ * os parâmetros exigidos. */
+   const PROGRAMA: &str = "/usr/bin/notify-send";
+   let mensagem = mensagem.as_ref();
+   let nome = nome.as_ref();
+   let icone = icone.as_ref();
+   let miliseg = duracao.as_millis();
+   let (prioridade, mini_ico): (&str, &str);
+   let nao_listada: &str;
+
+   if let Some(urgencia) = relevancia 
+   {
+      match urgencia {
+         Urgencia::Low | Urgencia::Baixo =>
+            { prioridade = "low"; }
+         Urgencia::Normal =>
+            { prioridade = "normal"; }
+         Urgencia::Critical | Urgencia::Critico =>
+            { prioridade = "critical"; }
+      }
+   } else 
+      { prioridade = "normal"; }
+
+   if let Some(caminho) = mini_icone 
+      { mini_ico = caminho.as_ref(); } 
+   else 
+      { mini_ico = icone; }
+
+   /* O segundo como não tem o que colocar -- sim, eu tentei uma string vázia
+    *  -- então será colocada algo que não afeta a notificação. */
+   if passageira { nao_listada = "--transient"; }
+   else { nao_listada = "--hint=boolean:transient:false"; }
+
+   let arguments = [
+      format!("--expire-time={miliseg}"),
+      format!("--icon={}", icone),
+      format!("--app-icon={}", mini_ico),
+      format!("--app-name={nome}"),
+      format!("--urgency={prioridade}"),
+      nao_listada.to_string(), 
+      titulo.to_string(), mensagem.to_string()
+   ];
+
+   if Path::new(PROGRAMA).exists() 
+   {
+      let mut comando = Command::new(PROGRAMA);
+
+      comando.args(arguments.iter());
+      if cfg!(debug_assertions)
+         { println!("{:?}", comando); }
+      comando.spawn()?.wait()?;
+   }
+
+   Ok(())
+}
+
+#[cfg(target_os="linux")]
+pub fn nome_de_todos_icones_disponiveis_no_sistema() -> Vec<String>
+{
+   let raiz = Path::new("/usr/share/icons");
+   let mut urna = Vec::<PathBuf>::new();
+   let _= varredura_por_icones_do_sistema(&raiz, &mut urna);
+
+   urna.into_iter()
+   .map(|p| p.file_name().unwrap().to_str().unwrap().to_string())
+   .map(|s| s.trim_end_matches(".svg").to_string())
+   .map(|s| s.trim_end_matches(".png").to_string())
+   .collect::<Vec<String>>()
+}
+
+fn varredura_por_icones_do_sistema(raiz: &Path, output: &mut Vec<PathBuf>)
+ -> std::io::Result<()>
+{
+   let arquivo_valido = |path: &Path| {
+      let caminhostr = path.to_str().unwrap();
+
+      caminhostr.ends_with(".png") || caminhostr.ends_with(".svg")
+   };
+
+   if raiz.is_dir() {
+      for entry in read_dir(raiz)? { 
+         let entry = entry?;
+         let caminho = &entry.path();
+
+         if caminho.is_dir()
+            { let _= varredura_por_icones_do_sistema(caminho, output); }
+         else if caminho.is_file() && arquivo_valido(caminho)
+            { output.push(caminho.to_path_buf()); }
+      }
+   } else if arquivo_valido(raiz)
+      { output.push(raiz.to_path_buf()); }
+   Ok(())
+}
 
 /**   Tal Função, retorna tupla com dimensão, porém implementação
  * distinta da anterior, encapsulando valores com "structs" ao invés de 
@@ -266,6 +387,137 @@ fn converte_bytes_em_seus_respectivos_valores
 #[allow(non_snake_case)]
 mod tests {
    use super::*;
+   use crate::aleatorio::sortear;
+   
+   #[test]
+   #[ignore="Envia uma notificação"]
+   fn popup_de_notificacao_com_icones_aleatorios()
+   {
+      let mut icones = nome_de_todos_icones_disponiveis_no_sistema();
+      let indice = sortear::usize(0..=icones.len());
+      let miniicone =  icones.swap_remove(indice);
+      let icone = icones.swap_remove(indice - 1);
+      let body = &"###".repeat(7);
+      let sumary = &"**".repeat(3);
+      let app_name = &"=".repeat(3);
+      let _= envia_notificacao(
+         sumary, body, app_name,
+          &icone, Some(&miniicone), 
+         // "printer-error", Some("printer-error"),
+         Duration::from_secs(800), 
+         false, Some(Urgencia::Normal)
+         );
+   }
+
+   #[test]
+   fn recolhendo_icones_no_sistema_utilizaveis_na_funcao()
+   {
+      let output = nome_de_todos_icones_disponiveis_no_sistema();
+
+      for item in output.into_iter()
+         { println!("\t- {}", item); }
+   }
+
+   #[test]
+   #[ignore="Envia muitas notificações"]
+   fn algumas_mensagens_com_argumentos_diferentes()
+   {
+      let _= envia_notificacao(
+         "A Garota Do Valle",
+         "Era uma vez uma menina muito doce chamada Moranguinho.", 
+         "MorangoApp", 
+         "/usr/share/icons/hicolor/scalable/status/weather-clear-large.svg",
+         None, Duration::from_secs(1700), false, Some(Urgencia::Normal)
+         );
+      let _= envia_notificacao(
+         "A Garota Do Valle",
+         "Era uma vez uma menina muito doce chamada Moranguinho.", 
+         "LivroApplication", 
+         "calibre-gui", None,
+         Duration::from_secs(700),
+         false, Some(Urgencia::Normal)
+         );
+      let _= envia_notificacao(
+         "Pé Grande de Volta",
+         "Foi avistado na floresta às 8PM um bixo gigante mais ou menos 2m \
+         de altura vagando nas margens da estradas rurais",
+         "UM PÉ GIGANTE", 
+         "gnome-logo-text", None,
+         Duration::from_secs(1000),
+         false, Some(Urgencia::Critical)
+         );
+      let _= envia_notificacao(
+         "A Garota Do Valle",
+         "Era uma vez uma menina muito doce chamada Moranguinho.", 
+         "LivroApplication", 
+         "calibre-gui", None,
+         Duration::from_secs(700),
+         false, Some(Urgencia::Normal)
+         );
+      let _= envia_notificacao(
+         "Impressora Não Funcionando",
+         "A conexão da impressão do que foi demandado está à caminho \
+         porém está travando também!!",
+         "IMpresÃO", "printer-network", Some("printer-error"),
+         Duration::from_secs(2000),
+         false, Some(Urgencia::Baixo)
+            );
+      let _= envia_notificacao(
+         "Bluetooth enviou 5GB",
+         "Isso é uma grande quantidade de informação!",
+         "bluetooth-sender", "bluetooth-symbolic", 
+         Some("bluetooth-acquiring-symbolic"),
+         Duration::from_secs(5000),
+         true, Some(Urgencia::Normal)
+            );
+   }
+
+   #[test]
+   #[ignore="Envia notificações"]
+   fn notificacao_transient_parece_nao_ficar_catalogada()
+   {
+      // Deste modo para reijeitar a hipótese de que a ordem é relevante.
+      if sortear::bool() {
+         println!("Primeiro o 'passageiro'.");
+
+         let _= envia_notificacao(
+            "Bluetooth enviou 5GB",
+            "Isso é uma grande quantidade de informação!",
+            "bluetooth-sender", "bluetooth-symbolic", 
+            Some("bluetooth-acquiring-symbolic"),
+            Duration::from_secs(5000),
+            true, Some(Urgencia::Normal)
+               );
+
+         let _= envia_notificacao(
+            "Impressora Não Funcionando",
+            "A conexão da impressão do que foi demandado está à caminho \
+            porém está travando também!!",
+            "IMpresÃO", "printer-network", Some("printer-error"),
+            Duration::from_secs(2000),
+            false, Some(Urgencia::Baixo)
+               );
+      } else {
+         println!("Primeiro o não passageiro.");
+
+         let _= envia_notificacao(
+            "Impressora Não Funcionando",
+            "A conexão da impressão do que foi demandado está à caminho \
+            porém está travando também!!",
+            "IMpresÃO", "printer-network", Some("printer-error"),
+            Duration::from_secs(2000),
+            false, Some(Urgencia::Baixo)
+               );
+         let _= envia_notificacao(
+            "Bluetooth enviou 5GB",
+            "Isso é uma grande quantidade de informação!",
+            "bluetooth-sender", "bluetooth-symbolic", 
+            Some("bluetooth-acquiring-symbolic"),
+            Duration::from_secs(5000),
+            true, Some(Urgencia::Normal)
+               );
+      }
+   }
 
    #[test]
    fn conversao_em_numeros_inteiros_dos_bytes_extraidos() {
